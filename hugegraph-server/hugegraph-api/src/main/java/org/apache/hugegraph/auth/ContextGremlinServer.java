@@ -142,15 +142,21 @@ public class ContextGremlinServer extends GremlinServer {
         manager.putGraph(name, graph);
 
         GraphTraversalSource g = manager.getGraph(name).traversal();
-        manager.putTraversalSource(G_PREFIX + name, g);
+        String tsName = G_PREFIX + name;
+        manager.putTraversalSource(tsName, g);
 
         Whitebox.invoke(executor, "globalBindings",
                         new Class<?>[]{String.class, Object.class},
                         "put", name, graph);
+        // Also bind the traversal source so Gremlin alias resolution works
+        Whitebox.invoke(executor, "globalBindings",
+                        new Class<?>[]{String.class, Object.class},
+                        "put", tsName, g);
     }
 
     private synchronized void removeGraph(HugeGraph graph) {
         String name = graph.spaceGraphName();
+        String tsName = G_PREFIX + name;
         GraphManager manager = this.getServerGremlinExecutor()
                                    .getGraphManager();
         GremlinExecutor executor = this.getServerGremlinExecutor()
@@ -159,12 +165,15 @@ public class ContextGremlinServer extends GremlinServer {
             if (manager.getGraph(name) != graph) {
                 return;
             }
-            if (manager.getTraversalSource(G_PREFIX + name) != null) {
-                manager.removeTraversalSource(G_PREFIX + name);
+            if (manager.getTraversalSource(tsName) != null) {
+                manager.removeTraversalSource(tsName);
             }
             Whitebox.invoke(executor, "globalBindings",
                             new Class<?>[]{Object.class},
                             "remove", name);
+            Whitebox.invoke(executor, "globalBindings",
+                            new Class<?>[]{Object.class},
+                            "remove", tsName);
             if (manager.getGraph(name) != null) {
                 manager.removeGraph(name);
             }

@@ -27,6 +27,8 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
+import javax.script.Bindings;
+
 import org.apache.commons.configuration2.PropertiesConfiguration;
 import org.apache.commons.io.FileUtils;
 import org.apache.hugegraph.HugeFactory;
@@ -37,7 +39,9 @@ import org.apache.hugegraph.core.GraphManager;
 import org.apache.hugegraph.event.EventHub;
 import org.apache.hugegraph.event.EventListener;
 import org.apache.hugegraph.testutil.Assert;
+import org.apache.hugegraph.testutil.Whitebox;
 import org.apache.hugegraph.util.Events;
+import org.apache.tinkerpop.gremlin.process.traversal.TraversalSource;
 import org.apache.tinkerpop.gremlin.server.Settings;
 import org.apache.tinkerpop.gremlin.structure.Graph;
 import org.junit.After;
@@ -161,6 +165,51 @@ public class GraphManagerLocalGraphBindTest {
         Assert.assertSame(this.manager.graph("DEFAULT", "bind_missing"),
                           bindings.getGraph("DEFAULT-bind_missing"));
         Assert.assertNotNull(bindings.getTraversalSource("__g_DEFAULT-bind_missing"));
+    }
+
+    @Test
+    public void testDynamicallyAddedGraphBindsTraversalSourceToGlobalBindings()
+            throws IOException {
+        String path = this.writeGraphConf("bind_ts", "bind_ts");
+        this.gremlin = new ContextGremlinServer(newSettings(), this.hub);
+
+        this.manager.loadGraphsFromLocal(ImmutableMap.of("bind_ts", path));
+
+        // A graph loaded through GRAPH_CREATE must expose its traversal source
+        // to the GremlinExecutor global bindings as well, otherwise a script
+        // that references "__g_<graph>" directly (without declaring an alias)
+        // fails to resolve it even though the GraphManager knows the source.
+        Bindings bindings = Whitebox.getInternalState(
+                this.gremlin.getServerGremlinExecutor().getGremlinExecutor(),
+                "globalBindings");
+        Object graph = bindings.get("DEFAULT-bind_ts");
+        Object traversalSource = bindings.get("__g_DEFAULT-bind_ts");
+        Assert.assertNotNull(graph);
+        Assert.assertNotNull(traversalSource);
+        Assert.assertSame(graph,
+                          ((TraversalSource) traversalSource).getGraph());
+    }
+
+    @Test
+    public void testDynamicallyDroppedGraphUnbindsTraversalSource()
+            throws IOException {
+        String path = this.writeGraphConf("bind_drop_ts", "bind_drop_ts");
+        this.gremlin = new ContextGremlinServer(newSettings(), this.hub);
+        this.manager.loadGraphsFromLocal(ImmutableMap.of("bind_drop_ts", path));
+
+        Bindings bindings = Whitebox.getInternalState(
+                this.gremlin.getServerGremlinExecutor().getGremlinExecutor(),
+                "globalBindings");
+        Assert.assertNotNull(bindings.get("__g_DEFAULT-bind_drop_ts"));
+
+        HugeGraph graph = this.manager.graph("DEFAULT", "bind_drop_ts");
+        this.hub.notifySync(Events.GRAPH_DROP, graph);
+
+        // The GRAPH_DROP path must remove the traversal source from the
+        // bindings together with the graph itself, or a stale reference stays
+        // visible to subsequent Gremlin scripts.
+        Assert.assertNull(bindings.get("__g_DEFAULT-bind_drop_ts"));
+        Assert.assertNull(bindings.get("DEFAULT-bind_drop_ts"));
     }
 
     @Test
